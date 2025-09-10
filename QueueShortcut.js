@@ -1,51 +1,70 @@
 // QueueShortcut.js
-// A Spicetify extension that adds selected songs to the queue with Ctrl+Q
+// Add multiple selected songs to queue via context menu or Ctrl+Q
 
 (function QueueShortcut() {
-    // Wait until Spicetify is ready
-    if (!Spicetify?.ContextMenu || !Spicetify?.Platform || !Spicetify?.URI) {
+    if (!Spicetify || !Spicetify.Player) {
+        console.warn("[QueueShortcut] Spicetify not ready, retrying...");
         setTimeout(QueueShortcut, 1000);
         return;
     }
 
-    /**
-     * Helper: get selected track URIs
-     */
-    function getSelectedTracks() {
-        const selection = Spicetify.Platform.History.location.state?.selectedUris || [];
-        return selection.length > 0 ? selection : [];
-    }
+    console.log("[QueueShortcut] Extension loaded with native queue action support.");
+
+    // Store the last selected URIs so Ctrl+Q can re-use them
+    let lastSelectedUris = [];
 
     /**
-     * Helper: Add tracks to queue
-     * @param {string[]} uris 
+     * Add tracks to queue using Spotify's own queue resolver
      */
     async function addToQueue(uris) {
         for (const uri of uris) {
             try {
-                await Spicetify.Platform.PlayerAPI.enqueue(uri);
-                console.log(`Queued: ${uri}`);
+                console.debug(`[QueueShortcut] Enqueuing via PlayerAPI: ${uri}`);
+                await Spicetify.Player.origin.enqueue(uri); // 🔑 native enqueue
+                Spicetify.showNotification(`Queued: ${uri}`);
+                console.log(`[QueueShortcut] Successfully queued: ${uri}`);
             } catch (err) {
-                console.error(`Failed to queue ${uri}:`, err);
+                console.error(`[QueueShortcut] Failed to queue ${uri}:`, err);
+                Spicetify.showNotification("Error: Could not queue track");
             }
         }
-        Spicetify.showNotification(`${uris.length} track(s) added to queue`);
+
+        if (uris.length > 1) {
+            Spicetify.showNotification(`${uris.length} tracks added to queue`);
+        }
     }
 
     /**
-     * Key listener: Ctrl+Q to queue
+     * Register context menu
+     */
+    new Spicetify.ContextMenu.Item(
+        "Queue with Ctrl+Q",
+        async (uris) => {
+            console.log("[QueueShortcut] Context menu selection:", uris);
+            lastSelectedUris = uris;
+            await addToQueue(uris);
+        },
+        (uris) => uris && uris.length > 0, // visible only when items are right-clicked
+        "queue"
+    ).register();
+
+    /**
+     * Ctrl+Q shortcut: re-use last context menu selection
      */
     document.addEventListener("keydown", async (event) => {
         if (event.ctrlKey && event.key.toLowerCase() === "q") {
             event.preventDefault();
-            const uris = getSelectedTracks();
-            if (uris.length > 0) {
-                await addToQueue(uris);
+            console.log("[QueueShortcut] Ctrl+Q detected!");
+
+            if (lastSelectedUris.length > 0) {
+                console.log(`[QueueShortcut] Queueing ${lastSelectedUris.length} track(s) from last context menu selection...`);
+                await addToQueue(lastSelectedUris);
             } else {
-                Spicetify.showNotification("No track selected to queue");
+                Spicetify.showNotification("No recent selection. Use right-click first.");
+                console.warn("[QueueShortcut] No recent context menu selection to queue.");
             }
         }
     });
 
-    console.log("QueueShortcut.js loaded: Press Ctrl+Q to add selected songs to queue.");
+    console.log("[QueueShortcut] Ready: Right-click → 'Queue with Ctrl+Q', or press Ctrl+Q after using it once.");
 })();
